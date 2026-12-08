@@ -7,7 +7,7 @@ defmodule DeviceIdentifier do
   `DeviceIdentifier.Store` for zero-copy concurrent reads across all processes.
   """
 
-  alias DeviceIdentifier.{ClientHints, Regex, Result, Store}
+  alias DeviceIdentifier.{ClientHints, Regex, Result, RuleIndex, Store}
   alias DeviceIdentifier.Parsers.{Bot, Client, Device, OS}
 
   @type headers :: [{String.t(), String.t()}] | map() | ClientHints.t()
@@ -42,6 +42,7 @@ defmodule DeviceIdentifier do
 
       db ->
         ua_str = sanitize_ua(ua)
+        db = RuleIndex.prepare(db, ua_str)
 
         case Bot.parse(ua_str, db) do
           %Result.Bot{} = bot -> %{bot | user_agent: ua}
@@ -69,8 +70,12 @@ defmodule DeviceIdentifier do
 
   def parse_client(ua, headers) when is_binary(ua) or is_nil(ua) do
     case Store.get() do
-      nil -> %Result{user_agent: ua}
-      db -> parse_with_db(ua, sanitize_ua(ua), headers, db)
+      nil ->
+        %Result{user_agent: ua}
+
+      db ->
+        ua_str = sanitize_ua(ua)
+        parse_with_db(ua, ua_str, headers, RuleIndex.prepare(db, ua_str))
     end
   end
 

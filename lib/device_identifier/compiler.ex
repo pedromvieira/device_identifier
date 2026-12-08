@@ -7,7 +7,7 @@ defmodule DeviceIdentifier.Compiler do
   `vendorfragments.yml`) so upstream brand evaluation order is strictly preserved.
   """
 
-  alias DeviceIdentifier.{Config, Sync}
+  alias DeviceIdentifier.{Config, RuleIndex, Sync}
   alias DeviceIdentifier.Regex, as: UARegex
 
   @type bot_rule :: %{
@@ -55,7 +55,8 @@ defmodule DeviceIdentifier.Compiler do
           regex: :re.mp(),
           device: String.t() | nil,
           model: String.t() | nil,
-          models: [device_model_rule()]
+          models: [device_model_rule()],
+          models_index: RuleIndex.t() | nil
         }
 
   @type vendor_fragment_rule :: {String.t(), [:re.mp()]}
@@ -77,19 +78,21 @@ defmodule DeviceIdentifier.Compiler do
             car_browsers: [device_brand_rule()],
             consoles: [device_brand_rule()],
             mobiles: [device_brand_rule()],
-            mobiles_chunks: [{:re.mp(), [device_brand_rule()]}],
             notebooks: [device_brand_rule()],
             portable_media_player: [device_brand_rule()],
             shell_tv: [device_brand_rule()],
             televisions: [device_brand_rule()]
           },
           vendor_fragments: [vendor_fragment_rule()],
+          rule_index: RuleIndex.t(),
           metadata: %{
             version: String.t(),
             source_url: String.t() | nil,
             synced_at: String.t() | nil
           }
         }
+
+  @min_indexed_models 8
 
   @required_files [
     "bots.yml",
@@ -164,7 +167,7 @@ defmodule DeviceIdentifier.Compiler do
       {:cameras, fn -> compile_devices(Path.join(dir, "device/cameras.yml")) end},
       {:car_browsers, fn -> compile_devices(Path.join(dir, "device/car_browsers.yml")) end},
       {:consoles, fn -> compile_devices(Path.join(dir, "device/consoles.yml")) end},
-      {:mobiles, fn -> compile_devices_parallel(Path.join(dir, "device/mobiles.yml")) end},
+      {:mobiles, fn -> compile_devices(Path.join(dir, "device/mobiles.yml")) end},
       {:notebooks, fn -> compile_devices(Path.join(dir, "device/notebooks.yml")) end},
       {:portable_media_player,
        fn -> compile_devices(Path.join(dir, "device/portable_media_player.yml")) end},
@@ -196,8 +199,12 @@ defmodule DeviceIdentifier.Compiler do
         {:error, reason}
 
       nil ->
-        map = Map.new(results)
-        {mobiles, mobiles_chunks} = map.mobiles
+        map = Map.new(results, fn {key, value} -> {key, rules_of(value)} end)
+
+        rule_index =
+          RuleIndex.build(
+            for {key, {:indexed, rules, sources}} <- results, do: {key, sources, rules}
+          )
 
         {:ok,
          %{
@@ -216,18 +223,21 @@ defmodule DeviceIdentifier.Compiler do
              cameras: map.cameras,
              car_browsers: map.car_browsers,
              consoles: map.consoles,
-             mobiles: mobiles,
-             mobiles_chunks: mobiles_chunks,
+             mobiles: map.mobiles,
              notebooks: map.notebooks,
              portable_media_player: map.portable_media_player,
              shell_tv: map.shell_tv,
              televisions: map.televisions
            },
            vendor_fragments: map.vendor_fragments,
+           rule_index: rule_index,
            metadata: load_metadata(dir)
          }}
     end
   end
+
+  defp rules_of({:indexed, rules, _sources}), do: rules
+  defp rules_of(value), do: value
 
   defp load_metadata(dir) do
     case Sync.read_metadata(dir) do
@@ -265,7 +275,7 @@ defmodule DeviceIdentifier.Compiler do
   defp compile_bots(path) do
     path
     |> read_yaml_list!()
-    |> Enum.map(fn entry ->
+    |> compile_indexed(fn entry ->
       %{
         regex: UARegex.compile!(to_string_required(entry["regex"])),
         name: to_string_required(entry["name"]),
@@ -288,7 +298,7 @@ defmodule DeviceIdentifier.Compiler do
   defp compile_oss(path) do
     path
     |> read_yaml_list!()
-    |> Enum.map(fn entry ->
+    |> compile_indexed(fn entry ->
       %{
         regex: UARegex.compile!(to_string_required(entry["regex"])),
         name: to_string_required(entry["name"]),
@@ -310,7 +320,7 @@ defmodule DeviceIdentifier.Compiler do
   defp compile_clients(path) do
     path
     |> read_yaml_list!()
-    |> Enum.map(fn entry ->
+    |> compile_indexed(fn entry ->
       %{
         regex: UARegex.compile!(to_string_required(entry["regex"])),
         name: to_string_required(entry["name"]),
@@ -339,7 +349,7 @@ defmodule DeviceIdentifier.Compiler do
   defp compile_browser_engines(path) do
     path
     |> read_yaml_list!()
-    |> Enum.map(fn entry ->
+    |> compile_indexed(fn entry ->
       %{
         regex: UARegex.compile!(to_string_required(entry["regex"])),
         name: to_string_required(entry["name"])
@@ -360,76 +370,62 @@ defmodule DeviceIdentifier.Compiler do
     end
   end
 
-  defp compile_devices(path) do
-    path
-    |> read_ordered_yamerl!()
-    |> Enum.map(&compile_device_entry/1)
+  # Compiles YAML list entries with `fun` and keeps their `regex` sources for
+  # the rule index.
+  defp compile_indexed(entries, fun) do
+    rules = Enum.map(entries, fun)
+    sources = Enum.map(entries, &to_string_required(&1["regex"]))
+    {:indexed, rules, sources}
   end
 
-  defp compile_devices_parallel(path) do
+  defp compile_devices(path) do
     entries = read_ordered_yamerl!(path)
     chunk_size = max(div(length(entries), System.schedulers_online()), 50)
 
-    paired =
+    rules =
       entries
       |> Enum.chunk_every(chunk_size)
-      |> Task.async_stream(
-        fn chunk ->
-          Enum.map(chunk, fn {brand, props} ->
-            prop_map = Map.new(props)
-            raw = to_string_required(Map.get(prop_map, "regex"))
-            {raw, compile_device_entry({brand, props})}
-          end)
-        end,
+      |> Task.async_stream(&Enum.map(&1, fn entry -> compile_device_entry(entry) end),
         max_concurrency: System.schedulers_online(),
         timeout: 60_000,
         ordered: true
       )
       |> Enum.flat_map(fn {:ok, compiled} -> compiled end)
 
-    mobiles = Enum.map(paired, &elem(&1, 1))
-    chunks = build_mobile_chunks(paired)
-    {mobiles, chunks}
-  end
+    sources =
+      Enum.map(entries, fn {_brand, props} ->
+        props |> Map.new() |> Map.get("regex") |> to_string_required()
+      end)
 
-  defp build_mobile_chunks(paired) do
-    paired
-    |> Enum.chunk_every(48)
-    |> Task.async_stream(&compile_mobile_chunk/1,
-      max_concurrency: System.schedulers_online(),
-      timeout: 60_000,
-      ordered: true
-    )
-    |> Enum.flat_map(fn {:ok, chunk_list} -> chunk_list end)
-  end
-
-  defp compile_mobile_chunk([{_raw, rule}]), do: [{rule.regex, [rule]}]
-
-  defp compile_mobile_chunk(items) do
-    combined_raw = Enum.map_join(items, "|", fn {raw, _rule} -> "(?:" <> raw <> ")" end)
-
-    case UARegex.compile(combined_raw) do
-      {:ok, mp} ->
-        [{mp, Enum.map(items, &elem(&1, 1))}]
-
-      {:error, _reason} ->
-        {left, right} = Enum.split(items, div(length(items), 2))
-        compile_mobile_chunk(left) ++ compile_mobile_chunk(right)
-    end
+    {:indexed, rules, sources}
   end
 
   defp compile_device_entry({brand, props}) when is_list(props) do
     prop_map = Map.new(props)
     models = prop_map |> Map.get("models", []) |> ensure_list()
+    compiled_models = Enum.map(models, &compile_device_model/1)
 
     %{
       brand: to_string_required(brand),
       regex: UARegex.compile!(to_string_required(Map.get(prop_map, "regex"))),
       device: to_optional_string(Map.get(prop_map, "device")),
       model: to_optional_string(Map.get(prop_map, "model")),
-      models: Enum.map(models, &compile_device_model/1)
+      models: compiled_models,
+      models_index: build_models_index(models, compiled_models)
     }
   end
+
+  # Brands with few models gain nothing from an index.
+  defp build_models_index(models, compiled_models) when length(models) >= @min_indexed_models do
+    sources =
+      Enum.map(models, fn props ->
+        props |> Map.new() |> Map.get("regex") |> to_string_required()
+      end)
+
+    RuleIndex.build([{:models, sources, compiled_models}])
+  end
+
+  defp build_models_index(_models, _compiled_models), do: nil
 
   defp compile_device_model(props) when is_list(props) do
     prop_map = Map.new(props)

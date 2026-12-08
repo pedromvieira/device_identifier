@@ -5,7 +5,7 @@ defmodule DeviceIdentifier.Parsers.Device do
   and OS/Client heuristics.
   """
 
-  alias DeviceIdentifier.{ClientHints, Compiler, Regex, Result}
+  alias DeviceIdentifier.{ClientHints, Compiler, Regex, Result, RuleIndex}
   alias DeviceIdentifier.Parsers.{Client, OS}
 
   @mobile_types MapSet.new([
@@ -128,7 +128,7 @@ defmodule DeviceIdentifier.Parsers.Device do
       cond do
         String.contains?(ua, "/RCA-") -> %Result.Device{type: "tv", brand: "RCA Tablets"}
         String.contains?(ua, "/THOM-") -> %Result.Device{type: "tv", brand: "Thomson"}
-        true -> match_rule_list(ua, db.devices.televisions) || %Result.Device{}
+        true -> match_rule_list(ua, db, :televisions) || %Result.Device{}
       end
     else
       %Result.Device{}
@@ -239,47 +239,37 @@ defmodule DeviceIdentifier.Parsers.Device do
   defp tv_os?(:unknown), do: false
 
   defp match_device_rules("", hints, os, _client, db) do
-    match_hint_model_only(%Result.Device{}, hints, os, db.devices)
+    match_hint_model_only(%Result.Device{}, hints, os, db)
   end
 
   defp match_device_rules(ua, hints, os, _client, db) do
-    devices = db.devices
-
     candidates = [
-      fn -> match_hbbtv(ua, devices.televisions) end,
-      fn -> match_shell_tv(ua, devices.shell_tv) end,
-      fn -> match_notebooks(ua, devices.notebooks) end,
-      fn -> match_rule_list(ua, devices.consoles) end,
-      fn -> match_rule_list(ua, devices.car_browsers) end,
-      fn -> match_rule_list(ua, devices.cameras) end,
-      fn -> match_rule_list(ua, devices.portable_media_player) end,
-      fn -> match_mobiles(ua, devices) end
+      fn -> match_hbbtv(ua, db) end,
+      fn -> match_shell_tv(ua, db) end,
+      fn -> match_notebooks(ua, db) end,
+      fn -> match_rule_list(ua, db, :consoles) end,
+      fn -> match_rule_list(ua, db, :car_browsers) end,
+      fn -> match_rule_list(ua, db, :cameras) end,
+      fn -> match_rule_list(ua, db, :portable_media_player) end,
+      fn -> match_rule_list(ua, db, :mobiles) end
     ]
 
     initial = Enum.find_value(candidates, %Result.Device{}, fn fun -> fun.() end)
-    match_hint_model_only(initial, hints, os, devices)
+    match_hint_model_only(initial, hints, os, db)
   end
 
-  defp match_mobiles(ua, %{mobiles_chunks: chunks}) when is_list(chunks) do
-    Enum.find_value(chunks, fn {prefilter_mp, rules} ->
-      if Regex.match?(prefilter_mp, ua), do: match_rule_list(ua, rules), else: nil
-    end)
-  end
-
-  defp match_mobiles(ua, %{mobiles: mobiles}), do: match_rule_list(ua, mobiles)
-
-  defp match_hbbtv(ua, rules) do
+  defp match_hbbtv(ua, db) do
     if hbbtv_version(ua) do
-      case match_rule_list(ua, rules) do
+      case match_rule_list(ua, db, :televisions) do
         %Result.Device{} = dev -> %{dev | type: force_tv_type(dev.type)}
         nil -> %Result.Device{type: "tv"}
       end
     end
   end
 
-  defp match_shell_tv(ua, rules) do
+  defp match_shell_tv(ua, db) do
     if Elixir.Regex.match?(@shell_tv_pattern, ua) do
-      case match_rule_list(ua, rules) do
+      case match_rule_list(ua, db, :shell_tv) do
         %Result.Device{} = dev -> %{dev | type: force_tv_type(dev.type)}
         nil -> %Result.Device{type: "tv"}
       end
@@ -289,9 +279,9 @@ defmodule DeviceIdentifier.Parsers.Device do
   defp force_tv_type(:unknown), do: "tv"
   defp force_tv_type(type), do: type
 
-  defp match_notebooks(ua, rules) do
+  defp match_notebooks(ua, db) do
     if String.contains?(ua, "FBMD/") do
-      match_rule_list(ua, rules)
+      match_rule_list(ua, db, :notebooks)
     end
   end
 
@@ -299,12 +289,12 @@ defmodule DeviceIdentifier.Parsers.Device do
          %Result.Device{model: :unknown} = dev,
          %ClientHints{model: model} = hints,
          os,
-         devices
+         db
        )
        when is_binary(model) and model != "" do
     synthetic = build_synthetic_model_ua(model, hints, os)
 
-    case match_mobiles(synthetic, devices) do
+    case match_rule_list(synthetic, db, :mobiles) do
       %Result.Device{} = matched ->
         %Result.Device{
           type: prefer_value(dev.type, matched.type),
@@ -317,7 +307,7 @@ defmodule DeviceIdentifier.Parsers.Device do
     end
   end
 
-  defp match_hint_model_only(dev, _hints, _os, _devices), do: dev
+  defp match_hint_model_only(dev, _hints, _os, _db), do: dev
 
   defp build_synthetic_model_ua(model, %ClientHints{platform: plat, platform_version: pv}, os) do
     android_ver =
@@ -342,8 +332,10 @@ defmodule DeviceIdentifier.Parsers.Device do
   defp prefer_value(:unknown, fallback), do: fallback
   defp prefer_value(val, _fallback), do: val
 
-  defp match_rule_list(ua, rules) do
-    Enum.find_value(rules, fn rule ->
+  defp match_rule_list(ua, db, key) do
+    rules = Map.fetch!(db.devices, key)
+
+    RuleIndex.find_rule(db, key, rules, ua, fn rule ->
       case Regex.match(rule.regex, ua) do
         {:match, captures} -> resolve_matched_brand(ua, rule, captures)
         :nomatch -> nil
@@ -355,7 +347,7 @@ defmodule DeviceIdentifier.Parsers.Device do
     base_brand = normalize_brand(rule.brand)
     base_type = normalize_field(rule.device)
 
-    case match_models_list(ua, rule.models) do
+    case match_models_list(ua, rule.models, Map.get(rule, :models_index)) do
       {model_name, model_type, model_brand} ->
         %Result.Device{
           type: model_type || base_type,
@@ -369,10 +361,10 @@ defmodule DeviceIdentifier.Parsers.Device do
     end
   end
 
-  defp match_models_list(_ua, []), do: nil
+  defp match_models_list(_ua, [], _index), do: nil
 
-  defp match_models_list(ua, models) do
-    Enum.find_value(models, fn model_rule ->
+  defp match_models_list(ua, models, index) do
+    RuleIndex.find_value(index, :models, models, ua, nil, fn model_rule ->
       case Regex.match(model_rule.regex, ua) do
         {:match, captures} ->
           {

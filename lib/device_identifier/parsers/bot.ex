@@ -4,7 +4,7 @@ defmodule DeviceIdentifier.Parsers.Bot do
   automated agents against Matomo's compiled `bots.yml` ruleset.
   """
 
-  alias DeviceIdentifier.{Compiler, Regex, Result}
+  alias DeviceIdentifier.{Compiler, Regex, Result, RuleIndex}
 
   @doc """
   Matches `ua` against the compiled `bots` rules in `db`.
@@ -35,9 +35,9 @@ defmodule DeviceIdentifier.Parsers.Bot do
   def parse(nil, _db), do: :nomatch
   def parse("", _db), do: :nomatch
 
-  def parse(ua, %{bots: bots}) when is_binary(ua) and is_list(bots) do
+  def parse(ua, %{bots: bots} = db) when is_binary(ua) and is_list(bots) do
     matched =
-      Enum.find_value(bots, fn rule ->
+      RuleIndex.find_rule(db, :bots, bots, ua, fn rule ->
         case Regex.match(rule.regex, ua) do
           {:match, captures} -> {rule, captures}
           :nomatch -> nil

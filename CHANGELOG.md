@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Changed
+
+- `parse/2` is about 10-20x faster (fixture sample mean 10.7 ms -> 0.93 ms). A literal prefilter (`DeviceIdentifier.RuleIndex`) derives from each rule the text every match must contain, scans the User-Agent once, and runs only the regexes that can match, in the original rule order. Results are unchanged. Non-ASCII User-Agents take the full scan.
+- The compiled database has a `:rule_index` key and device brands have a `:models_index` key; the `mobiles_chunks` key is gone.
+
+### Added
+
+- `bench/fixtures_bench.exs`: per-parse timings over a deterministic sample of the Matomo fixtures.
+
 ## v0.1.0 (2026-12-07)
 
 ### Added
