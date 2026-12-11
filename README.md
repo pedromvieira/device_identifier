@@ -34,7 +34,7 @@ Add `device_identifier` to your dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:device_identifier, "~> 0.1.0"}
+    {:device_identifier, "~> 0.2.0"}
   ]
 end
 ```
@@ -262,10 +262,28 @@ See `docs/TESTING.md` for full testing commands, database sync prerequisites, in
 
 ---
 
+## Contributing & Community
+
+Contributions are welcome and appreciated. To keep quality and maintainability high:
+
+- Start with a clear issue or PR description that explains problem, approach, and trade-offs.
+- Keep changes focused and include tests for behavioral changes.
+- Run all project quality gates before opening or updating a PR:
+  - `mix format --check-formatted`
+  - `mix test`
+  - `mix credo --strict`
+  - `mix dialyzer`
+- Follow clean-room and licensing rules in [CONTRIBUTING.md](CONTRIBUTING.md), including never committing Matomo `regexes/` or fixture YAML files.
+
+Please also read and follow our [Code of Conduct](CODE_OF_CONDUCT.md) to help keep the project welcoming and respectful for everyone.
+
+---
+
 ## Acknowledgements
 
 - **[Matomo](https://github.com/matomo-org) (`device-detector`):** Deep thanks to the Matomo team and contributors for years of curating and maintaining the comprehensive open-source YAML regex databases and conformance fixtures.
 - **[Digital Onboarding](https://github.com/digitalonboarding) (`ua_inspector`):** Deep thanks to the maintainers and contributors of `ua_inspector` for pioneering Elixir User-Agent parsing and establishing the ergonomic public API that `DeviceIdentifier` preserves.
+- **[@ream88](https://github.com/ream88):** Thanks for performance work in #1 (`Prefilter rules by required literals before regex matching` and `Add fixture-sample parse benchmark`) shipped in `v0.2.0`.
 
 ---
 

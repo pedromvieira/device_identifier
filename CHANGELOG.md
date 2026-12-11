@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## v0.2.0 (2026-12-11)
+
 ### Changed
 
 - `parse/2` is about 10-20x faster (fixture sample mean 10.7 ms -> 0.93 ms). A literal prefilter (`DeviceIdentifier.RuleIndex`) derives from each rule the text every match must contain, scans the User-Agent once, and runs only the regexes that can match, in the original rule order. Results are unchanged. Non-ASCII User-Agents take the full scan.
@@ -12,6 +14,12 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - `bench/fixtures_bench.exs`: per-parse timings over a deterministic sample of the Matomo fixtures.
+
+### Credits
+
+- Thanks to [@ream88](https://github.com/ream88) for contribution in #1:
+  - `Prefilter rules by required literals before regex matching`
+  - `Add fixture-sample parse benchmark`
 
 ## v0.1.0 (2026-12-07)
 

@@ -26,7 +26,20 @@ mix hex.user whoami
 
 ---
 
-## 3. Preflight Verification & Package Audit
+## 3. PR / Release Documentation Routine
+
+Execute this routine for every PR and every release:
+
+- [ ] Add/update a `CHANGELOG.md` entry under `## Unreleased` describing user-visible changes.
+- [ ] For release PRs, move finalized items to a versioned section (`## vX.Y.Z (YYYY-MM-DD)`).
+- [ ] Credit contributors in changelog/release notes and reference the PR number(s) (for this repo use `#<number>`).
+- [ ] Keep contributor acknowledgements up to date in `README.md` when a release includes notable external contributions.
+- [ ] Update user-facing version references where needed (examples/snippets/docs).
+- [ ] Ensure PR description summarizes behavior changes, testing performed, and any migration notes.
+
+---
+
+## 4. Preflight Verification & Package Audit
 
 Run `./scripts/check.sh` before every release:
 
@@ -44,7 +57,7 @@ This runs:
 
 ---
 
-## 4. Dry-Run & Publish to Hex.pm
+## 5. Dry-Run & Publish to Hex.pm
 
 1. **Dry-run build** (runs `./scripts/check.sh` and builds the `.tar` package without uploading):
 
@@ -75,7 +88,7 @@ This runs:
 
 ---
 
-## 5. Git & Hex Exclusion Rules
+## 6. Git & Hex Exclusion Rules
 
 Hex packages do not use `.hexignore`; instead, `mix.exs` controls package contents via `package[:files]` (strict whitelist) and `package[:exclude_patterns]` (defense-in-depth).
 
