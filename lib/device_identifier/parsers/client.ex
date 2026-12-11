@@ -4,7 +4,7 @@ defmodule DeviceIdentifier.Parsers.Client do
   libraries, media players, PIM clients, rendering engines, and browser families.
   """
 
-  alias DeviceIdentifier.{ClientHints, Compiler, Regex, Result}
+  alias DeviceIdentifier.{ClientHints, Compiler, Regex, Result, RuleIndex}
 
   @browser_families %{
     "Seznam Browser" => "Chrome",
@@ -489,21 +489,21 @@ defmodule DeviceIdentifier.Parsers.Client do
 
   defp parse_ua_client(ua, db) do
     categories = [
-      {"feed reader", db.feed_readers},
-      {"mobile app", db.mobile_apps},
-      {"mediaplayer", db.mediaplayers},
-      {"pim", db.pim},
-      {"library", db.libraries},
-      {"browser", db.browsers}
+      {"feed reader", :feed_readers},
+      {"mobile app", :mobile_apps},
+      {"mediaplayer", :mediaplayers},
+      {"pim", :pim},
+      {"library", :libraries},
+      {"browser", :browsers}
     ]
 
-    Enum.find_value(categories, :unknown, fn {type, rules} ->
-      match_category(type, ua, rules, db)
+    Enum.find_value(categories, :unknown, fn {type, key} ->
+      match_category(type, ua, key, db)
     end)
   end
 
-  defp match_category(type, ua, rules, db) do
-    Enum.find_value(rules, fn rule ->
+  defp match_category(type, ua, key, db) do
+    RuleIndex.find_rule(db, key, Map.fetch!(db, key), ua, fn rule ->
       case Regex.match(rule.regex, ua) do
         {:match, captures} -> build_client(type, ua, rule, captures, db)
         :nomatch -> nil
@@ -514,7 +514,7 @@ defmodule DeviceIdentifier.Parsers.Client do
   defp build_client("browser", ua, rule, captures, db) do
     name = interpolate_or_unknown(rule.name, captures)
     version = rule.version |> Regex.interpolate(captures) |> Regex.normalize_version()
-    engine = resolve_engine(ua, rule.engine, version, db.browser_engines)
+    engine = resolve_engine(ua, rule.engine, version, db)
 
     engine_version =
       if engine == "Arachne", do: version, else: resolve_engine_version(ua, engine)
@@ -548,11 +548,11 @@ defmodule DeviceIdentifier.Parsers.Client do
     end
   end
 
-  defp resolve_engine(ua, nil, _version, browser_engines) do
-    fallback_engine(ua, browser_engines)
+  defp resolve_engine(ua, nil, _version, db) do
+    fallback_engine(ua, db)
   end
 
-  defp resolve_engine(ua, %{default: default, versions: versions}, version, browser_engines) do
+  defp resolve_engine(ua, %{default: default, versions: versions}, version, db) do
     matched_version_engine = match_engine_version_override(versions, version)
 
     cond do
@@ -563,7 +563,7 @@ defmodule DeviceIdentifier.Parsers.Client do
         default
 
       true ->
-        fallback_engine(ua, browser_engines)
+        fallback_engine(ua, db)
     end
   end
 
@@ -576,10 +576,12 @@ defmodule DeviceIdentifier.Parsers.Client do
     end)
   end
 
-  defp fallback_engine(ua, browser_engines) do
-    case Enum.find(browser_engines, &Regex.match?(&1.regex, ua)) do
-      %{name: name} -> name
+  defp fallback_engine(ua, db) do
+    find_engine = fn rule -> if Regex.match?(rule.regex, ua), do: rule.name end
+
+    case RuleIndex.find_rule(db, :browser_engines, db.browser_engines, ua, find_engine) do
       nil -> :unknown
+      name -> name
     end
   end
 
@@ -778,7 +780,7 @@ defmodule DeviceIdentifier.Parsers.Client do
       if browser_name in ["Opera Crypto", "Opera GX", "Opera Air"] do
         "Blink"
       else
-        fallback_engine(ua, db.browser_engines)
+        fallback_engine(ua, db)
       end
 
     client = %Result.Client{

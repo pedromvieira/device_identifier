@@ -4,7 +4,7 @@ defmodule DeviceIdentifier.Parsers.OS do
   CPU architecture detection, OS family mapping, and Client Hints overrides.
   """
 
-  alias DeviceIdentifier.{ClientHints, Compiler, Regex, Result}
+  alias DeviceIdentifier.{ClientHints, Compiler, Regex, Result, RuleIndex}
 
   @os_families %{
     "Windows" => "Windows",
@@ -318,7 +318,7 @@ defmodule DeviceIdentifier.Parsers.OS do
       when is_binary(ua) or is_nil(ua) do
     ua_str = ua || ""
     platform = parse_platform(ua_str, hints)
-    ua_os = match_ua_os(ua_str, rules, platform)
+    ua_os = match_ua_os(ua_str, rules, db, platform)
 
     ua_os
     |> apply_client_hints(hints, platform, db)
@@ -377,10 +377,10 @@ defmodule DeviceIdentifier.Parsers.OS do
     {%{os | platform: final_platform}, family(name)}
   end
 
-  defp match_ua_os("", _rules, _platform), do: :unknown
+  defp match_ua_os("", _rules, _db, _platform), do: :unknown
 
-  defp match_ua_os(ua, rules, platform) do
-    case find_matching_rule(ua, rules) do
+  defp match_ua_os(ua, rules, db, platform) do
+    case find_matching_rule(ua, rules, db) do
       nil ->
         :unknown
 
@@ -393,8 +393,8 @@ defmodule DeviceIdentifier.Parsers.OS do
     end
   end
 
-  defp find_matching_rule(ua, rules) do
-    Enum.find_value(rules, fn rule ->
+  defp find_matching_rule(ua, rules, db) do
+    RuleIndex.find_rule(db, :oss, rules, ua, fn rule ->
       case Regex.match(rule.regex, ua) do
         {:match, captures} -> {rule, captures}
         :nomatch -> nil
